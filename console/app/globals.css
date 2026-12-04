@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { background: #0c1a21; color: #e6f1f5; }
+body { font-feature-settings: 'tnum'; }
+*:focus-visible { outline: 2px solid #4fd1c5; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

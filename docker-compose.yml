@@ -1,0 +1,83 @@
+name: netarmor
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+    restart: unless-stopped
+
+  origin:            # demo origin server - replace with your real upstream
+    image: traefik/whoami:latest
+    networks: [internal]
+    restart: unless-stopped
+
+  proxy:
+    build: ./proxy
+    environment:
+      LISTEN_ADDR: ":8080"
+      UPSTREAM_URL: ${UPSTREAM_URL:-http://origin:80}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RATE_LIMIT: ${RATE_LIMIT:-100}
+      RATE_WINDOW: 1m
+      WAF_MODE: ${WAF_MODE:-block}          # block | detect
+      BOT_BLOCK_SCORE: ${BOT_BLOCK_SCORE:-5}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}   # CIDRs of your LB so X-Forwarded-For is honoured
+      # TLS_CERT_FILE: /certs/tls.crt
+      # TLS_KEY_FILE: /certs/tls.key
+    # volumes: ["./certs:/certs:ro"]
+    ports: ["8080:8080"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      redis: { condition: service_healthy }
+      origin: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "/netarmor", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits: { nofile: { soft: 65536, hard: 65536 } }
+    networks: [internal, edge]
+    restart: unless-stopped
+
+  analytics:
+    build: ./analytics
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      CORS_ORIGIN: ${CONSOLE_ORIGIN:-http://localhost:3000}
+    ports: ["4000:4000"]
+    depends_on:
+      redis: { condition: service_healthy }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [internal, edge]
+    restart: unless-stopped
+
+  console:
+    build:
+      context: ./console
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
+        NEXT_PUBLIC_WS_URL: ${PUBLIC_WS_URL:-ws://localhost:4000/ws}
+    ports: ["3001:3000"]
+    depends_on: [analytics]
+    networks: [edge]
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true     # redis and origin are unreachable from outside
+  edge: {}
